@@ -1,11 +1,16 @@
 package dev.jeka.mcp.jvm;
 
-/** An application with a deadlock and a thread burning CPU, run by the test in its own JVM. */
+import java.util.HashMap;
+import java.util.Map;
+
+/** An application with a deadlock, a thread burning CPU and a memory leak, run by the test in its own JVM. */
 final class Troubled {
 
     private static final Object LOCK_A = new Object();
 
     private static final Object LOCK_B = new Object();
+
+    private static final Map<Integer, byte[]> LEAK = new HashMap<>();
 
     private static volatile double sink;
 
@@ -13,6 +18,9 @@ final class Troubled {
     }
 
     public static void main(String[] args) throws Exception {
+        for (int i = 0; i < 3000; i++) {
+            LEAK.put(i, new byte[10_000]);
+        }
         start("locker-1", () -> lockBoth(LOCK_A, LOCK_B));
         start("locker-2", () -> lockBoth(LOCK_B, LOCK_A));
         start("burner", Troubled::burn);

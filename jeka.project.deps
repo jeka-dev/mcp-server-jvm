@@ -1,5 +1,6 @@
 [compile]
 io.modelcontextprotocol.sdk:mcp:2.2.1
+org.netbeans.modules:org-netbeans-lib-profiler:RELEASE320
 
 [runtime]
 org.slf4j:slf4j-simple:2.0.17

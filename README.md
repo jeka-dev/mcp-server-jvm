@@ -49,6 +49,7 @@ To get the latest version later, run the same command with `-u`: `jeka -u -r htt
 | `jvm_hot_threads` | The threads using the most CPU during a sampling period, with their stack trace. |
 | `jvm_threads` | The deadlocks, then the threads grouped by identical stack trace. |
 | `jvm_memory` | Heap, memory pools, GC, and the classes taking the most heap. |
+| `jvm_heap_retainers` | The objects retaining the most memory, and what keeps them alive. Finds the cause of a leak. |
 
 For example, `jvm_threads` on an application that hangs:
 
@@ -61,12 +62,24 @@ DEADLOCK between 2 threads
     ...
 ```
 
+And `jvm_heap_retainers` on an application that leaks:
+
+```
+168.8 MB (97%): java.util.HashMap$Node[]
+    held by the field java.util.HashMap.table
+    held by the static field SessionCache.CACHE
+```
+
 ## Good to know
 
 - It sees the JVMs of your machine started by the same user, not those in containers.
 - It changes nothing in your application, except that it starts the JVM's local management agent, as JConsole does. This
   agent accepts local connections only, and stays on until the application stops.
 - `jvm_memory` pauses the application while the JVM counts its objects: be careful with a large heap in production.
+- `jvm_heap_retainers` runs a full GC, then pauses the application while the JVM dumps its heap to a temporary file. The
+  file holds all the data of the application: it is readable by your user only, stays on your machine, and is deleted
+  once read. The tool refuses a heap using more than 1 GB, unless told otherwise. Reading one of 600 MB took 30 s in our
+  test: raise the timeout of your client if needed.
 - What the tools return goes to your AI assistant: class, method and thread names, JVM options. The program arguments are
   left out, and the values of the `-D` options that look like a password, a token or a key are masked. A secret in an
   option with another name isn't.

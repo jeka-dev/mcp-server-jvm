@@ -233,7 +233,7 @@ final class JvmInspector {
                 + format("%.0f%%", 100.0 * usage.getUsed() / Math.max(usage.getMax(), 1)) + " used)";
     }
 
-    private static String bytes(long bytes) {
+    static String bytes(long bytes) {
         return format("%.1f MB", bytes / 1024.0 / 1024.0);
     }
 
@@ -243,7 +243,7 @@ final class JvmInspector {
                 + duration.toSecondsPart() + "s";
     }
 
-    private static String format(String format, Object... args) {
+    static String format(String format, Object... args) {
         return String.format(Locale.ROOT, format, args);
     }
 

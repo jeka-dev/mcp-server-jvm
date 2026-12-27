@@ -29,7 +29,8 @@ public final class JvmMcpServer {
                 .instructions("""
                         Inspects the JVMs running on the user's machine. Start with list_jvms to find the process id. \
                         For a slow application, call jvm_overview, then jvm_hot_threads if it uses CPU, jvm_threads if \
-                        it waits or hangs, or jvm_memory if the heap is full or the GC is busy.""")
+                        it waits or hangs, or jvm_memory if the heap is full or the GC is busy, \
+                        then jvm_heap_retainers to find what keeps the memory.""")
                 .toolCall(tool("list_jvms", "Lists the running JVMs: process id and main class or JAR.", Map.of()),
                         (exchange, request) -> call(JvmInspector::list))
                 .toolCall(tool("jvm_overview",
@@ -59,6 +60,16 @@ public final class JvmMcpServer {
                                 + "Pauses the JVM while it counts its objects, longer on a large heap.",
                         Map.of("pid", PID, "top", integer("Number of classes, 20 by default", 1, 200))),
                         (exchange, request) -> call(() -> JvmInspector.memory(pid(request), intArg(request, "top", 20))))
+                .toolCall(tool("jvm_heap_retainers",
+                        "The objects retaining the most memory, and what keeps each one alive: static field, collection, "
+                                + "local variable. Finds the cause of a memory leak. Runs a full GC, then pauses the JVM "
+                                + "to dump its heap to a temporary file: call jvm_memory first, and this one if needed.",
+                        Map.of("pid", PID,
+                                "top", integer("Number of objects, 5 by default", 1, 50),
+                                "maxHeapMb", integer("Refuses to dump a heap using more than this, 1024 by default", 1,
+                                        Integer.MAX_VALUE))),
+                        (exchange, request) -> call(() -> HeapAnalyzer.retainers(pid(request),
+                                intArg(request, "top", 5), intArg(request, "maxHeapMb", 1024))))
                 .build();
     }
 

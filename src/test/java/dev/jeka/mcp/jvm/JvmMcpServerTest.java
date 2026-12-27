@@ -94,6 +94,19 @@ class JvmMcpServerTest {
     }
 
     @Test
+    void findsWhatRetainsTheMemory() {
+        String text = text(call("jvm_heap_retainers", pid()));
+        assertTrue(text.contains("held by the static field " + Troubled.class.getName() + ".LEAK"), text);
+    }
+
+    @Test
+    void refusesToDumpAHeapOverTheLimit() {
+        CallToolResult result = call("jvm_heap_retainers", Map.of("pid", troubled.pid(), "maxHeapMb", 1));
+        assertTrue(result.isError());
+        assertTrue(text(result).contains("over the limit of 1 MB"), text(result));
+    }
+
+    @Test
     void anUnknownProcessIsAnErrorForTheModel() {
         CallToolResult result = call("jvm_overview", Map.of("pid", Integer.MAX_VALUE));
         assertTrue(result.isError());
