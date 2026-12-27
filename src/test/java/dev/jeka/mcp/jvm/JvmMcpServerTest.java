@@ -15,8 +15,10 @@ import org.junit.jupiter.api.Test;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -94,9 +96,13 @@ class JvmMcpServerTest {
     }
 
     @Test
-    void findsWhatRetainsTheMemory() {
+    void findsWhatRetainsTheMemory() throws IOException {
         String text = text(call("jvm_heap_retainers", pid()));
         assertTrue(text.contains("held by the static field " + Troubled.class.getName() + ".LEAK"), text);
+        try (Stream<Path> files = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
+            assertTrue(files.noneMatch(file -> file.getFileName().toString().startsWith("mcp-server-jvm-")),
+                    "The heap dump must be deleted");
+        }
     }
 
     @Test

@@ -10,7 +10,6 @@ import org.netbeans.lib.profiler.heap.Instance;
 import org.netbeans.lib.profiler.heap.JavaFrameGCRoot;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.lang.management.MemoryMXBean;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -191,14 +190,28 @@ final class HeapAnalyzer {
         return instance.getJavaClass().getName();
     }
 
-    private static void delete(Path dir) {
-        try (Stream<Path> files = Files.walk(dir)) {
-            for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
-                Files.deleteIfExists(file);
+    // Windows can't delete a file mapped in memory, as the library maps the dump and its index: it is unmapped when the
+    // garbage collector finds that nothing uses it any more
+    private static void delete(Path dir) throws IOException {
+        IOException failure = null;
+        for (int attempt = 0; attempt < 20; attempt++) {
+            try (Stream<Path> files = Files.walk(dir)) {
+                for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
+                    Files.deleteIfExists(file);
+                }
+                return;
+            } catch (IOException e) {
+                failure = e;
+                System.gc();
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
             }
-        } catch (IOException e) {
-            throw new UncheckedIOException("Delete " + dir + " yourself: it holds a heap dump", e);
         }
+        throw new IOException("Cannot delete " + dir + ". Delete it yourself: it holds a heap dump.", failure);
     }
 
 }
