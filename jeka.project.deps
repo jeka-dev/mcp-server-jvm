@@ -1,0 +1,9 @@
+[compile]
+io.modelcontextprotocol.sdk:mcp:2.2.1
+
+[runtime]
+org.slf4j:slf4j-simple:2.0.17
+
+[test]
+org.junit.jupiter:junit-jupiter:5.14.1
+org.junit.platform:junit-platform-launcher:1.14.1
