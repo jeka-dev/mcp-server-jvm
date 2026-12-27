@@ -17,10 +17,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: ./jeka project: test pack
+      - run: "./jeka project: test pack"
 
   build-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - run: .\jeka.ps1 project: test pack
+      - run: '.\jeka.ps1 project: test pack'
