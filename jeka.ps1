@@ -105,10 +105,16 @@ class BaseDirResolver {
       return $this.url
     }
     $path = $this.cacheDir + "\git\" + $this.FolderName()
-    if ([System.IO.Directory]::Exists($path)) {
+    # git clones into an empty directory: the one a failed clone left, or that Windows doesn't delete because it is the
+    # current directory of a program
+    if ($this.HasContent($path)) {
       if ($this.updateFlag) {
         MessageInfo "Deleting the cached clone $path, to clone $($this.SubstringBeforeHash()) again (-u option)"
         Remove-Item -Path $path -Recurse -Force -ErrorAction SilentlyContinue
+        if ($this.HasContent($path)) {
+          Exit-Error ("Cannot delete $path. Close the programs that use it (terminal, IDE, Gradle daemon...), " +
+                  "then try again.")
+        }
         $this.GitClone($path)
       }
     } else {
@@ -117,30 +123,55 @@ class BaseDirResolver {
     return $path
   }
 
+  hidden [bool] HasContent([string]$path) {
+    return [System.IO.Directory]::Exists($path) -and
+            [System.IO.Directory]::GetFileSystemEntries($path).Length -gt 0
+  }
+
   hidden [void] GitClone([string]$path) {
     $branch = $this.SubstringAfterHash()
     $repoUrl = $this.SubstringBeforeHash()
     MessageInfo "Git clone $repoUrl"
 
-    # Arguments as an array, not a command string: a path with spaces stays one argument
-    $gitArgs = @('clone', '--quiet', '-c', 'advice.detachedHead=false', '--depth', '1')
-    if (-not [string]::IsNullOrEmpty($branch)) {
-      $gitArgs += @('--branch', $branch)
+    # Arguments as arrays, not command strings: a path with spaces stays one argument
+    if ($branch -match '^[0-9a-fA-F]{40}$') {
+      # A single commit: 'git clone' accepts branches and tags only
+      $gitCommands = @(
+        @('init', '--quiet', $path),
+        @('-C', $path, 'remote', 'add', 'origin', $repoUrl),
+        @('-C', $path, 'fetch', '--quiet', '--no-tags', '--depth', '1', 'origin', $branch),
+        @('-C', $path, '-c', 'advice.detachedHead=false', 'checkout', '--quiet', 'FETCH_HEAD')
+      )
+    } else {
+      $gitArgs = @('clone', '--quiet', '-c', 'advice.detachedHead=false', '--depth', '1')
+      if (-not [string]::IsNullOrEmpty($branch)) {
+        $gitArgs += @('--branch', $branch)
+      }
+      $gitArgs += @($repoUrl, $path)
+      $gitCommands = @(,$gitArgs)
     }
-    $gitArgs += @($repoUrl, $path)
 
     # Windows PowerShell 5.1 turns what a native command writes on stderr into errors, which stop the script as
     # $ErrorActionPreference is 'Stop': a git warning would make the clone fail. The exit code of git tells it.
     # Assigned here, the preference applies to this method only.
     $ErrorActionPreference = 'Continue'
     # Lines of stderr come as error records: an empty one would print as its exception type
-    & git @gitArgs 2>&1 | ForEach-Object {
-      if ($_ -is [System.Management.Automation.ErrorRecord]) { MessageInfo $_.Exception.Message } else { MessageInfo "$_" }
+    $exitCode = 0
+    foreach ($gitCommand in $gitCommands) {
+      & git @gitCommand 2>&1 | ForEach-Object {
+        if ($_ -is [System.Management.Automation.ErrorRecord]) { MessageInfo $_.Exception.Message } else { MessageInfo "$_" }
+      }
+      $exitCode = $LASTEXITCODE
+      if ($exitCode -ne 0) {
+        break
+      }
     }
-    $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0) {
       # Otherwise, the next run would take the partial clone as the cached one
       Remove-Item -Path $path -Recurse -Force -ErrorAction SilentlyContinue
+      if ($branch -match '^[0-9a-fA-F]{7,39}$') {
+        MessageInfo "If '$branch' is a commit, give its full hash (40 characters)."
+      }
       throw "Git clone of $repoUrl failed with exit code $exitCode."
     }
   }
@@ -579,6 +610,7 @@ class Jdks {
   # Keep in sync with 'find_jdk_package' of the jeka bash script
   hidden [hashtable] FindPackage([string]$query) {
     $webClient = New-Object System.Net.WebClient
+    $webClient.Headers.Add("User-Agent", "jeka")  # the snapshot repository of Maven Central refuses requests without it
     try {
       $packages = $webClient.DownloadString("https://api.foojay.io/disco/v3.0/packages?$query") | ConvertFrom-Json
       $id = [string]$packages.result[0].id
@@ -662,6 +694,9 @@ class JekaDistrib {
   [Props]$props
   [String]$cacheDir
 
+  # Set by GetBinDir: true if the distribution was there before this run, and not set by hand
+  [bool]$kept = $false
+
   JekaDistrib([Props]$props, [string]$cacheDir) {
     $this.props = $props
     $this.cacheDir = $cacheDir
@@ -685,11 +720,13 @@ class JekaDistrib {
         Write-ErrorLine "Specify one the mentionned above properties or invoke 'jeka' if JeKa is installed on host machine."
         exit 1
       }
+      $this.kept = $true
       return $dir
     }
 
     $distDir = $this.cacheDir + "\distributions\" + $jekaVersion
     if ( [System.IO.Directory]::Exists($distDir)) {
+      $this.kept = $true
       return "$distDir\bin"
     }
 
@@ -762,6 +799,7 @@ class JekaDistrib {
   # stores its snapshots with timestamped file names, as its maven-metadata.xml says. Otherwise, the version itself.
   hidden [string] SnapshotFileVersion([string]$versionUrl, [string]$version, [string]$authHeader) {
     $webClient = [System.Net.WebClient]::new()
+    $webClient.Headers.Add("User-Agent", "jeka")  # the snapshot repository of Maven Central refuses requests without it
     try {
       if (![String]::IsNullOrWhiteSpace($authHeader)) {
         $webClient.Headers.Add("Authorization", $authHeader)
@@ -845,6 +883,7 @@ class ZipExtractor {
   hidden [string] Download() {
     $downloadFile = [System.IO.Path]::GetTempFileName() + ".zip"
     $webClient = New-Object System.Net.WebClient
+    $webClient.Headers.Add("User-Agent", "jeka")  # the snapshot repository of Maven Central refuses requests without it
     if (![String]::IsNullOrWhiteSpace($this.authorisationHeader)) {
       $webClient.Headers.Add("Authorization", $this.authorisationHeader)
     }
@@ -1093,6 +1132,62 @@ function Set-Utf8Console {
   return $current
 }
 
+# Returns the JVM options to start JeKa from its CDS archive, which holds its classes already parsed. If the archive
+# doesn't exist yet, the options let JeKa create it, at the end of the first build compiling Java.
+# There is one archive per JDK build, next to the JeKa jar: it disappears with the distribution.
+# Without a usable archive, JeKa just starts slower.
+# The archive is created only if $distribKept: a distribution just downloaded means a new machine, or no cache, so the
+# archive would probably be thrown away with it. JEKA_CDS=on creates it anyway. JEKA_CDS=off uses no archive.
+# Keep in sync with 'compute_CDS_ARGS' of the jeka bash script
+function Get-CdsOpts([string]$javaCmd, [string]$jekaJar, [bool]$distribKept) {
+  if (($Env:JEKA_CDS -in @('off', 'false')) -or -not [System.IO.File]::Exists($jekaJar)) {
+    return @()
+  }
+
+  # Options that conflict with ours, or agents, which change the classes
+  if ($Env:JEKA_OPTS -cmatch '-Xshare|SharedArchive|ArchiveClasses|DynamicDump|AOT|-javaagent|-agent') {
+    return @()
+  }
+
+  # Only HotSpot has this default archive, on top of which ours is created
+  $jdkHome = Split-Path (Split-Path $javaCmd)
+  $releaseFile = "$jdkHome\release"
+  if (-not [System.IO.File]::Exists($releaseFile) -or -not [System.IO.File]::Exists("$jdkHome\bin\server\classes.jsa")) {
+    return @()
+  }
+
+  $release = @{}
+  foreach ($line in [System.IO.File]::ReadAllLines($releaseFile)) {
+    $key, $value = $line -split '=', 2
+    $release[$key] = "$value".Trim().Trim('"')
+  }
+  $runtimeVersion = [string]$release['JAVA_RUNTIME_VERSION']
+  if ($runtimeVersion -notmatch '^(\d+)') {
+    return @()
+  }
+  $major = [int]$Matches[1]
+  $archiveName = "$($release['IMPLEMENTOR'])-$runtimeVersion-$($release['OS_ARCH'])" -replace '[^a-zA-Z0-9._-]', '_'
+  $archive = "$(Split-Path $jekaJar)\cds\$archiveName.jsa"
+  $jarTime = [System.IO.File]::GetLastWriteTimeUtc($jekaJar)
+
+  # The time of a missing file is in 1601
+  if ([System.IO.File]::GetLastWriteTimeUtc($archive) -gt $jarTime) {
+    $opts = @("-XX:SharedArchiveFile=$archive")
+  } elseif ((-not $distribKept -and ($Env:JEKA_CDS -notin @('on', 'true'))) -or
+      ([System.IO.File]::GetLastWriteTimeUtc("$archive.failed") -gt $jarTime)) {
+    return @()
+  } else {
+    $opts = @("-XX:+RecordDynamicDumpInfo", "-Djeka.internal.cds.archive=$archive")
+  }
+
+  # The JVM would warn on the output of JeKa when it can't use the archive, and for each class it can't archive
+  $opts += "-Xlog:cds*=off"
+  if ($major -ge 25) {
+    $opts += "-Xlog:aot*=off"
+  }
+  return $opts
+}
+
 function ExecJekaEngine {
   param(
     [string]$baseDir,
@@ -1105,11 +1200,19 @@ function ExecJekaEngine {
 
   $jekaDistrib = [JekaDistrib]::new($props, $cacheDir)
   $jekaJar = $jekaDistrib.GetJar()
-  $classpath = "$baseDir\jeka-boot\*;$jekaJar"
+  $classpath = $jekaJar
+  $cdsOpts = @()
+  if ([System.IO.Directory]::Exists("$baseDir\jeka-boot")) {
+    $classpath = "$baseDir\jeka-boot\*;$jekaJar"
+  } else {
+    # The archive only suits a classpath starting with the JeKa jar
+    $cdsOpts = @(Get-CdsOpts $javaCmd $jekaJar $jekaDistrib.kept)
+  }
 
   # JeKa runs with the C1 compiler only, as most commands are too short for C2 to pay off. The option comes first, so that
   # JEKA_OPTS can override it: the JVM keeps the last value.
-  $jekaOpts = @("-XX:TieredStopAtLevel=1")
+  # With C1 only, the JVM reserves 48 MB for the compiled code instead of 240 MB: too little for the compilers of a big project.
+  $jekaOpts = @("-XX:TieredStopAtLevel=1", "-XX:ReservedCodeCacheSize=240m")
   if ($Env:JEKA_OPTS) {
     $jekaOpts += [Props]::ParseCommandLine($Env:JEKA_OPTS)
   }
@@ -1117,7 +1220,7 @@ function ExecJekaEngine {
   # JeKa writes in UTF-8. The programs run with '-p' don't always: they get the encoding of the console back.
   $consoleEncoding = Set-Utf8Console
   try {
-    & "$javaCmd" @jekaOpts "$baseDirProp" -cp "$classpath" "dev.jeka.core.tool.Main" $cmdLineArgs
+    & "$javaCmd" @cdsOpts @jekaOpts "$baseDirProp" -cp "$classpath" "dev.jeka.core.tool.Main" $cmdLineArgs
   } finally {
     if ($null -ne $consoleEncoding) {
       Set-ConsoleEncoding $consoleEncoding
